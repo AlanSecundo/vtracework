@@ -1,0 +1,278 @@
+{
+  "id": "cli-engine",
+  "name": "CLI Engine",
+  "layerId": "command-surface",
+  "domain": "Developer Tooling",
+  "role": "user-journey",
+  "healthStatus": "attention-needed",
+  "architecturalNotes": "init always overwrites .vtracework/config.json and the sample modules. There is no already-initialized branch. Read TD-CLI-01 before running init in a mapped repo.",
+  "entryPoint": "Terminal: npx vtracework <init|dev|validate>",
+  "summary": "Lets a developer scaffold the map, check the JSON, or open the visual explorer.",
+  "overviewMarkdown": "## Overview\n`src/cli/index.ts` registers three Commander commands and nothing else.\n\n- **init** calls `runInit(process.cwd())`.\n- **dev** parses `--port` (default `4444`) and `--no-open`, starts the server, then optionally opens the browser.\n- **validate** calls `loadArchitecture` and exits `1` when `issues` is non-empty.\n\nUnknown commands are handled by Commander itself (`program.parse()`), not by custom branching.",
+  "paths": ["src/cli/index.ts", "src/cli/commands/**", "bin/**"],
+  "navigatesTo": ["schema-validator", "local-dev-server"],
+  "flows": [
+    {
+      "id": "command-dispatch",
+      "name": "Choose a Command",
+      "description": "The only top-level branch in the CLI: init vs dev vs validate.",
+      "steps": [
+        {
+          "id": "cli-entry",
+          "stage": "entry-point",
+          "title": "Runs vtracework",
+          "userDescription": "The developer invokes the vtracework command from the project root.",
+          "technicalDetail": "Commander program name vtracework, version 0.1.0, in src/cli/index.ts. process.cwd() is the project root passed to every command.",
+          "sourceFile": "src/cli/index.ts",
+          "businessRuleIds": ["BR-CLI-01"],
+          "technicalDebtIds": [],
+          "transitions": [{ "targetStepId": "cli-branch-command", "type": "default" }]
+        },
+        {
+          "id": "cli-branch-command",
+          "stage": "branch",
+          "title": "Which command?",
+          "userDescription": "The developer picks init, dev, or validate.",
+          "technicalDetail": "program.command('init' | 'dev' | 'validate'). No custom default action.",
+          "sourceFile": "src/cli/index.ts",
+          "businessRuleIds": [],
+          "technicalDebtIds": [],
+          "transitions": [
+            { "targetStepId": "cli-init-scaffold", "condition": "init", "type": "conditional" },
+            { "targetStepId": "cli-dev-start", "condition": "dev", "type": "conditional" },
+            { "targetStepId": "cli-validate-run", "condition": "validate", "type": "conditional" }
+          ]
+        },
+        {
+          "id": "cli-init-scaffold",
+          "stage": "system-step",
+          "title": "Writes the starter map",
+          "userDescription": "The tool creates the map folder, sample features, and the AI skill files.",
+          "technicalDetail": "runInit: mkdir .vtracework/modules, write config.json, write auth-session.json and checkout-journey.json, copy skills/vtracework.mdc to .cursor/rules/ and skills/SKILL.md to .vtracework/SKILL.md. Every write is unconditional.",
+          "sourceFile": "src/cli/commands/init.ts",
+          "businessRuleIds": ["BR-CLI-02"],
+          "technicalDebtIds": ["TD-CLI-01"],
+          "transitions": [{ "targetStepId": "cli-init-done", "type": "default" }]
+        },
+        {
+          "id": "cli-init-done",
+          "stage": "outcome",
+          "title": "Prints next steps",
+          "userDescription": "The terminal confirms setup and tells the developer to map the project, then run dev.",
+          "technicalDetail": "Green success log. Does not call loadArchitecture, so freshly written JSON is not schema-checked during init.",
+          "sourceFile": "src/cli/commands/init.ts",
+          "businessRuleIds": [],
+          "technicalDebtIds": ["TD-CLI-01"],
+          "transitions": []
+        },
+        {
+          "id": "cli-dev-start",
+          "stage": "system-step",
+          "title": "Starts the local explorer",
+          "userDescription": "The tool boots the local server and prints the URL.",
+          "technicalDetail": "port = Number(options.port) with default '4444'. url = await startServer(process.cwd(), port). No NaN/port-range check.",
+          "sourceFile": "src/cli/index.ts",
+          "businessRuleIds": [],
+          "technicalDebtIds": ["TD-CLI-02"],
+          "transitions": [{ "targetStepId": "cli-dev-open-branch", "type": "default" }]
+        },
+        {
+          "id": "cli-dev-open-branch",
+          "stage": "branch",
+          "title": "Open the browser?",
+          "userDescription": "The tool either opens the explorer or leaves the URL in the terminal.",
+          "technicalDetail": "Commander --no-open sets options.open to false. if (options.open) await open(url).",
+          "sourceFile": "src/cli/index.ts",
+          "businessRuleIds": ["BR-CLI-03"],
+          "technicalDebtIds": [],
+          "transitions": [
+            { "targetStepId": "cli-dev-opened", "condition": "Browser open (default)", "type": "conditional" },
+            { "targetStepId": "cli-dev-url-only", "condition": "--no-open", "type": "fallback" }
+          ]
+        },
+        {
+          "id": "cli-dev-opened",
+          "stage": "outcome",
+          "title": "Explorer opens in the browser",
+          "userDescription": "The browser opens the local explorer and the process keeps serving until Ctrl+C.",
+          "technicalDetail": "open(url) after the green log. Shutdown is owned by the server, not the CLI action.",
+          "sourceFile": "src/cli/index.ts",
+          "businessRuleIds": [],
+          "technicalDebtIds": [],
+          "transitions": []
+        },
+        {
+          "id": "cli-dev-url-only",
+          "stage": "outcome",
+          "title": "URL stays in the terminal",
+          "userDescription": "The server is running, but the browser is not launched.",
+          "technicalDetail": "options.open is false; open() is skipped. URL was already printed.",
+          "sourceFile": "src/cli/index.ts",
+          "businessRuleIds": ["BR-CLI-03"],
+          "technicalDebtIds": [],
+          "transitions": []
+        },
+        {
+          "id": "cli-validate-run",
+          "stage": "system-step",
+          "title": "Loads and checks the map",
+          "userDescription": "The tool reads every map file and looks for schema or broken-link errors.",
+          "technicalDetail": "const result = await loadArchitecture(process.cwd()).",
+          "sourceFile": "src/cli/index.ts",
+          "businessRuleIds": ["BR-CLI-04"],
+          "technicalDebtIds": [],
+          "transitions": [{ "targetStepId": "cli-validate-branch", "type": "default" }]
+        },
+        {
+          "id": "cli-validate-branch",
+          "stage": "branch",
+          "title": "Any file issues?",
+          "userDescription": "The tool either reports errors or confirms the map is clean.",
+          "technicalDetail": "if (result.issues.length > 0) print each file and process.exit(1).",
+          "sourceFile": "src/cli/index.ts",
+          "businessRuleIds": ["BR-CLI-04"],
+          "technicalDebtIds": [],
+          "transitions": [
+            { "targetStepId": "cli-validate-fail", "condition": "issues.length > 0", "type": "error" },
+            { "targetStepId": "cli-validate-ok", "condition": "Zero issues", "type": "conditional" }
+          ]
+        },
+        {
+          "id": "cli-validate-fail",
+          "stage": "outcome",
+          "title": "Prints errors and exits",
+          "userDescription": "The terminal lists each broken file and the command fails.",
+          "technicalDetail": "process.exit(1). Parsed modules are still counted only in the success path; failure prints issues, not the module count.",
+          "sourceFile": "src/cli/index.ts",
+          "businessRuleIds": [],
+          "technicalDebtIds": [],
+          "transitions": []
+        },
+        {
+          "id": "cli-validate-ok",
+          "stage": "outcome",
+          "title": "Reports a valid map",
+          "userDescription": "The terminal confirms how many features loaded with zero errors.",
+          "technicalDetail": "Logs result.modules.length. An empty modules folder with a valid config is a success with 0 modules, because a missing modules directory is swallowed.",
+          "sourceFile": "src/cli/index.ts",
+          "businessRuleIds": ["BR-CLI-04"],
+          "technicalDebtIds": [],
+          "transitions": []
+        }
+      ]
+    }
+  ],
+  "journeySteps": [],
+  "submodules": [
+    {
+      "id": "command-router",
+      "name": "Commander Router",
+      "type": "feature",
+      "summary": "Registers init, dev, and validate.",
+      "description": "src/cli/index.ts is the only process entry. It delegates init to runInit, dev to startServer plus optional open, and validate to loadArchitecture.",
+      "entryPoints": ["src/cli/index.ts"],
+      "dependsOnSubmodules": []
+    },
+    {
+      "id": "init-scaffolder",
+      "name": "Init Scaffolder",
+      "type": "business-flow",
+      "summary": "Creates .vtracework and copies the mapping skill.",
+      "description": "runInit always rewrites config and the two sample modules, then copies skills into .cursor/rules/vtracework.mdc and .vtracework/SKILL.md. Skill source is resolved from dist/cli as ../../skills.",
+      "entryPoints": ["src/cli/commands/init.ts"],
+      "dependsOnSubmodules": ["command-router"]
+    }
+  ],
+  "businessRules": [
+    {
+      "id": "BR-CLI-01",
+      "title": "Project root is the current working directory",
+      "description": "init, dev, and validate all operate on process.cwd(), not on a --root flag.",
+      "rationale": "The map is expected to live beside the command the developer just ran.",
+      "edgeCases": ["Running the binary from another directory reads or writes that other directory's .vtracework."],
+      "sourceFiles": ["src/cli/index.ts"]
+    },
+    {
+      "id": "BR-CLI-02",
+      "title": "Init replaces the starter files",
+      "description": "config.json, auth-session.json, and checkout-journey.json are written with fs.writeFile on every init. Existing mapped modules in other filenames are left in place.",
+      "rationale": "Init is a scaffold, not a merge.",
+      "edgeCases": ["A second init restores the sample commerce modules beside any real modules the team added."],
+      "sourceFiles": ["src/cli/commands/init.ts"]
+    },
+    {
+      "id": "BR-CLI-03",
+      "title": "Browser opens unless --no-open",
+      "description": "dev opens the printed URL by default. --no-open keeps the server up without launching a browser.",
+      "rationale": "Local exploration should start in one command, while CI or remote shells can opt out.",
+      "edgeCases": ["A non-numeric --port becomes NaN and is still passed to the server."],
+      "sourceFiles": ["src/cli/index.ts"]
+    },
+    {
+      "id": "BR-CLI-04",
+      "title": "Validate fails closed on any issue",
+      "description": "Any schema error, unreadable config, or broken module reference makes the process exit 1. Zero issues prints the loaded module count, including zero.",
+      "rationale": "CI and the end-of-mapping workflow need a hard pass/fail.",
+      "edgeCases": ["A missing modules directory is not an issue if config.json parses."],
+      "sourceFiles": ["src/cli/index.ts", "src/cli/loader.ts"]
+    }
+  ],
+  "constraints": [
+    {
+      "id": "CONST-CLI-01",
+      "rule": "Do not add a fourth command that parses architecture JSON inside index.ts",
+      "reason": "Schema checks belong in loadArchitecture so dev, validate, and /api/architecture stay on one path.",
+      "enforcement": "architectural"
+    },
+    {
+      "id": "CONST-CLI-02",
+      "rule": "Do not make init merge or skip writes without an explicit flag",
+      "reason": "Today every init is destructive for the starter files. A silent skip would hide that behavior; a merge needs its own command branch.",
+      "enforcement": "convention"
+    }
+  ],
+  "events": [],
+  "technicalDebts": [
+    {
+      "id": "TD-CLI-01",
+      "title": "Init overwrites the map without a guard",
+      "severity": "high",
+      "category": "data-integrity",
+      "problem": "runInit always writeFile's config.json plus auth-session.json and checkout-journey.json, and it never runs ModuleSchema on what it writes.",
+      "impact": "Re-running init on a mapped repository clobbers config and reintroduces sample modules that are not this codebase.",
+      "containmentRule": "Do not call runInit from dev or validate. Do not add more unconditional sample writes.",
+      "suggestedFix": "If config.json exists, refuse to overwrite unless --force, and validate the written JSON with ProjectConfigSchema and ModuleSchema before returning.",
+      "sourceFiles": ["src/cli/commands/init.ts"]
+    },
+    {
+      "id": "TD-CLI-02",
+      "title": "Port flag is not checked",
+      "severity": "low",
+      "category": "legacy",
+      "problem": "Number(options.port) is passed straight to startServer. Non-numeric input becomes NaN.",
+      "impact": "A typo such as --port abc fails later inside the HTTP server instead of at the command boundary.",
+      "containmentRule": "Keep port parsing in the dev action only; do not spread Number(options.port) into the server.",
+      "suggestedFix": "Reject non-integers outside 1-65535 before startServer.",
+      "sourceFiles": ["src/cli/index.ts"]
+    }
+  ],
+  "dependencies": [
+    {
+      "targetModuleId": "schema-validator",
+      "targetSubmoduleId": "architecture-loader",
+      "consumedArtifacts": ["loadArchitecture()"],
+      "type": "direct-call",
+      "purpose": "validate delegates all file and reference checks to the loader.",
+      "couplingLevel": "loose",
+      "isHealthy": true
+    },
+    {
+      "targetModuleId": "local-dev-server",
+      "consumedArtifacts": ["startServer()"],
+      "type": "direct-call",
+      "purpose": "dev boots the Hono server and then decides whether to open the browser.",
+      "couplingLevel": "moderate",
+      "isHealthy": true
+    }
+  ]
+}

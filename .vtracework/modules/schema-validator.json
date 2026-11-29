@@ -1,0 +1,276 @@
+{
+  "id": "schema-validator",
+  "name": "Schema Validator",
+  "layerId": "governance",
+  "domain": "Architecture Contract",
+  "role": "shared-kernel",
+  "healthStatus": "healthy",
+  "architecturalNotes": "Single Zod contract for config and modules. loadArchitecture is the only runtime that applies it. Reference checks cover layerId, dependencies.targetModuleId, and navigatesTo. They do not check flow step ids.",
+  "entryPoint": "Called by validate, by GET /api/architecture, and as TypeScript types in the canvas",
+  "summary": "Defines the legal shape of the map and reports files that break that shape or point at missing features.",
+  "overviewMarkdown": "## Overview\n`src/schema/index.ts` defines ProjectConfigSchema and ModuleSchema (layers, flows, journey steps, transitions, rules, debts, dependencies).\n\n`src/cli/loader.ts` `loadArchitecture`:\n1. Starts from a parsed default config (project folder name).\n2. Replaces it when `.vtracework/config.json` passes Zod. Missing file, bad JSON, or schema failure becomes an issue; the default config stays in place after a failure.\n3. Reads `.vtracework/modules/*.json`. A missing folder is ignored. Each file is either accepted or recorded as malformed JSON / Zod issues.\n4. For every accepted module, checks `layerId`, each `dependencies[].targetModuleId`, and each `navigatesTo` id against modules that parsed.\n\nFailed modules are omitted from the id set, so a broken file can also make references to it look missing.",
+  "paths": ["src/schema/**", "src/cli/loader.ts"],
+  "navigatesTo": [],
+  "flows": [
+    {
+      "id": "load-architecture",
+      "name": "Load and Validate the Map",
+      "description": "Shared pipeline used by the validate command and the architecture API.",
+      "steps": [
+        {
+          "id": "schema-entry",
+          "stage": "entry-point",
+          "title": "Something asks for the map",
+          "userDescription": "A command or the local server asks for the current architecture.",
+          "technicalDetail": "loadArchitecture(rootDir). cfDir = rootDir/.vtracework, modulesDir = cfDir/modules.",
+          "sourceFile": "src/cli/loader.ts",
+          "businessRuleIds": ["BR-SCH-01"],
+          "technicalDebtIds": [],
+          "transitions": [{ "targetStepId": "schema-default-config", "type": "default" }]
+        },
+        {
+          "id": "schema-default-config",
+          "stage": "system-step",
+          "title": "Seeds a fallback config",
+          "userDescription": "The loader prepares a minimal project config before touching disk.",
+          "technicalDetail": "ProjectConfigSchema.parse({ projectName: basename(rootDir), description: 'Architecture mapped via Vtracework' }) so layers and couplingThresholds use schema defaults.",
+          "sourceFile": "src/cli/loader.ts",
+          "businessRuleIds": ["BR-SCH-01"],
+          "technicalDebtIds": [],
+          "transitions": [{ "targetStepId": "schema-config-branch", "type": "default" }]
+        },
+        {
+          "id": "schema-config-branch",
+          "stage": "branch",
+          "title": "Does config.json pass?",
+          "userDescription": "The loader either accepts the project config or records why it could not.",
+          "technicalDetail": "readFile config.json. ENOENT vs other read/parse errors. JSON.parse then ProjectConfigSchema.safeParse.",
+          "sourceFile": "src/cli/loader.ts",
+          "businessRuleIds": ["BR-SCH-02"],
+          "technicalDebtIds": [],
+          "transitions": [
+            { "targetStepId": "schema-config-ok", "condition": "safeParse success", "type": "conditional" },
+            { "targetStepId": "schema-config-missing", "condition": "File not found", "type": "error" },
+            { "targetStepId": "schema-config-bad", "condition": "Bad JSON or Zod issues", "type": "error" }
+          ]
+        },
+        {
+          "id": "schema-config-ok",
+          "stage": "system-step",
+          "title": "Uses the file config",
+          "userDescription": "The project name, layers, and coupling limits come from the file.",
+          "technicalDetail": "config = parsed.data. Zod fills repositoryType, couplingThresholds, and layers when omitted.",
+          "sourceFile": "src/cli/loader.ts",
+          "businessRuleIds": [],
+          "technicalDebtIds": [],
+          "transitions": [{ "targetStepId": "schema-modules-branch", "type": "default" }]
+        },
+        {
+          "id": "schema-config-missing",
+          "stage": "outcome",
+          "title": "Records a missing config",
+          "userDescription": "The report says the config file is missing and mentions init.",
+          "technicalDetail": "Issue on .vtracework/config.json: 'File not found. Run `npx vtracework init` to initialize.' Default config is kept and module loading still runs.",
+          "sourceFile": "src/cli/loader.ts",
+          "businessRuleIds": ["BR-SCH-02"],
+          "technicalDebtIds": [],
+          "transitions": [{ "targetStepId": "schema-modules-branch", "type": "default" }]
+        },
+        {
+          "id": "schema-config-bad",
+          "stage": "outcome",
+          "title": "Records config errors",
+          "userDescription": "The report lists schema paths or a JSON parse failure, and the fallback config stays active.",
+          "technicalDetail": "Zod issues formatted as path.join('.'): message. JSON failures use Failed to parse JSON. Default config remains, so later layerId checks use default layer ids.",
+          "sourceFile": "src/cli/loader.ts",
+          "businessRuleIds": ["BR-SCH-02"],
+          "technicalDebtIds": ["TD-SCH-01"],
+          "transitions": [{ "targetStepId": "schema-modules-branch", "type": "default" }]
+        },
+        {
+          "id": "schema-modules-branch",
+          "stage": "branch",
+          "title": "Is the modules folder readable?",
+          "userDescription": "The loader looks for one JSON file per feature.",
+          "technicalDetail": "readdir(modulesDir). The catch ignores every error, including a missing directory, and leaves modules empty.",
+          "sourceFile": "src/cli/loader.ts",
+          "businessRuleIds": ["BR-SCH-03"],
+          "technicalDebtIds": ["TD-SCH-02"],
+          "transitions": [
+            { "targetStepId": "schema-each-file", "condition": "Directory listed", "type": "conditional" },
+            { "targetStepId": "schema-no-modules-dir", "condition": "Directory missing or unreadable", "type": "fallback" }
+          ]
+        },
+        {
+          "id": "schema-no-modules-dir",
+          "stage": "system-step",
+          "title": "Continues with no features",
+          "userDescription": "There is nothing to validate yet, and that alone is not reported as an error.",
+          "technicalDetail": "Empty modules array. No issue is pushed for the missing folder.",
+          "sourceFile": "src/cli/loader.ts",
+          "businessRuleIds": ["BR-SCH-03"],
+          "technicalDebtIds": ["TD-SCH-02"],
+          "transitions": [{ "targetStepId": "schema-refs", "type": "default" }]
+        },
+        {
+          "id": "schema-each-file",
+          "stage": "system-step",
+          "title": "Checks each JSON file",
+          "userDescription": "Each feature file is accepted into the map or listed as broken.",
+          "technicalDetail": "Filter *.json. Per file: JSON.parse then ModuleSchema.safeParse. Success pushes the module. Zod issues or thrown parse errors push a file issue and skip the module.",
+          "sourceFile": "src/cli/loader.ts",
+          "businessRuleIds": ["BR-SCH-04"],
+          "technicalDebtIds": ["TD-SCH-03"],
+          "transitions": [{ "targetStepId": "schema-refs", "type": "default" }]
+        },
+        {
+          "id": "schema-refs",
+          "stage": "system-step",
+          "title": "Checks links between features",
+          "userDescription": "The loader confirms each feature sits on a known layer and points at features that actually loaded.",
+          "technicalDetail": "validModuleIds from parsed modules only. validLayerIds from config.layers. Errors for unknown layerId, unknown dependency targetModuleId, and unknown navigatesTo. Issues are filed as .vtracework/modules/${mod.id}.json even if the filename differs.",
+          "sourceFile": "src/cli/loader.ts",
+          "businessRuleIds": ["BR-SCH-05"],
+          "technicalDebtIds": ["TD-SCH-03", "TD-SCH-04"],
+          "transitions": [{ "targetStepId": "schema-return", "type": "default" }]
+        },
+        {
+          "id": "schema-return",
+          "stage": "outcome",
+          "title": "Returns config, modules, and issues",
+          "userDescription": "The caller receives whatever loaded plus the list of problems. Nothing is thrown for validation failures.",
+          "technicalDetail": "LoadedArchitecture { config, modules, issues, loadedAt }. Callers branch on issues.length.",
+          "sourceFile": "src/cli/loader.ts",
+          "businessRuleIds": ["BR-SCH-01"],
+          "technicalDebtIds": [],
+          "transitions": []
+        }
+      ]
+    }
+  ],
+  "journeySteps": [],
+  "submodules": [
+    {
+      "id": "zod-schemas",
+      "name": "Zod Contracts",
+      "type": "subdomain",
+      "summary": "Project config, module, flow, step, and dependency schemas.",
+      "description": "LayerSchema, ProjectConfigSchema, JourneyStepSchema (including stage branch and StepTransitionSchema), FeatureFlowSchema, SubmoduleSchema, DependencySchema, and ModuleSchema. IDs must match ^[a-z0-9-]+$. repositoryType includes library.",
+      "entryPoints": ["src/schema/index.ts"],
+      "dependsOnSubmodules": []
+    },
+    {
+      "id": "architecture-loader",
+      "name": "Architecture Loader",
+      "type": "business-flow",
+      "summary": "Reads .vtracework and applies the schemas plus reference checks.",
+      "description": "loadArchitecture is the runtime validator. It never throws for invalid documents; it accumulates ValidationIssue records.",
+      "entryPoints": ["src/cli/loader.ts"],
+      "dependsOnSubmodules": ["zod-schemas"]
+    }
+  ],
+  "businessRules": [
+    {
+      "id": "BR-SCH-01",
+      "title": "Validation never throws the document away",
+      "description": "safeParse failures become issues. The function always returns a LoadedArchitecture. A bad config keeps the in-memory default.",
+      "rationale": "The canvas can still render a banner while showing modules that did parse.",
+      "edgeCases": ["After a bad config, layer checks run against default frontend layers, so custom layer ids look invalid."],
+      "sourceFiles": ["src/cli/loader.ts", "src/schema/index.ts"]
+    },
+    {
+      "id": "BR-SCH-02",
+      "title": "Missing config is a named issue",
+      "description": "ENOENT on config.json produces a specific message that tells the developer to run init. Any other read or JSON.parse error is reported as a parse failure.",
+      "rationale": "A new repo and a corrupt file need different messages.",
+      "edgeCases": ["A directory named config.json fails JSON.parse and is not classified as not-found."],
+      "sourceFiles": ["src/cli/loader.ts"]
+    },
+    {
+      "id": "BR-SCH-03",
+      "title": "A missing modules folder is empty, not fatal",
+      "description": "If .vtracework/modules cannot be read, the loader returns no modules and adds no issue for that folder.",
+      "rationale": "Init creates the folder first; the loader stays usable before any feature file exists.",
+      "edgeCases": ["Permission errors are indistinguishable from a missing folder."],
+      "sourceFiles": ["src/cli/loader.ts"]
+    },
+    {
+      "id": "BR-SCH-04",
+      "title": "Only parsed modules join the id set",
+      "description": "A file that fails Zod is excluded from modules. Later references to its id are reported as not found.",
+      "rationale": "The graph must not draw a node that failed the contract.",
+      "edgeCases": ["Two valid files with the same id both load; the id set collapses them and no duplicate-id issue is raised."],
+      "sourceFiles": ["src/cli/loader.ts"]
+    },
+    {
+      "id": "BR-SCH-05",
+      "title": "Cross-references that are checked",
+      "description": "layerId must exist on config.layers. Every dependencies[].targetModuleId and every navigatesTo entry must be a parsed module id.",
+      "rationale": "Broken graph edges are the failure mode the canvas cannot repair.",
+      "edgeCases": ["transitions[].targetStepId, nextStepIds, businessRuleIds, and technicalDebtIds are not checked. Filename need not equal id.json."],
+      "sourceFiles": ["src/cli/loader.ts"]
+    }
+  ],
+  "constraints": [
+    {
+      "id": "CONST-SCH-01",
+      "rule": "Do not validate JSON a second time inside the CLI action or the Hono route",
+      "reason": "Both validate and GET /api/architecture must share loadArchitecture so issue text stays identical.",
+      "enforcement": "architectural"
+    },
+    {
+      "id": "CONST-SCH-02",
+      "rule": "Do not add fields to ModuleSchema without a default or an optional mark",
+      "reason": "Existing module files and the init samples must keep parsing. New required fields fail every map at once.",
+      "enforcement": "convention"
+    }
+  ],
+  "events": [],
+  "technicalDebts": [
+    {
+      "id": "TD-SCH-01",
+      "title": "Failed config still drives layer checks",
+      "severity": "medium",
+      "category": "data-integrity",
+      "problem": "When config.json fails schema, the default config remains and reference checks use its layers.",
+      "impact": "A custom layerId can be reported as unknown because the real layers never loaded, which hides the original config error behind extra module errors.",
+      "containmentRule": "If config issues exist, do not add new reference checks that assume the default layers are the user's layers.",
+      "suggestedFix": "Skip layerId checks when the config file itself is already in issues.",
+      "sourceFiles": ["src/cli/loader.ts"]
+    },
+    {
+      "id": "TD-SCH-02",
+      "title": "Missing modules directory is silent",
+      "severity": "low",
+      "category": "data-integrity",
+      "problem": "The readdir catch has no issue payload.",
+      "impact": "validate can print a valid architecture with 0 modules when the folder was never created.",
+      "containmentRule": "Do not treat an empty module list as proof that the repo was mapped.",
+      "suggestedFix": "Push a not-found issue when the modules directory is ENOENT and config.json exists.",
+      "sourceFiles": ["src/cli/loader.ts"]
+    },
+    {
+      "id": "TD-SCH-03",
+      "title": "Duplicate ids and filename mismatches are unchecked",
+      "severity": "medium",
+      "category": "data-integrity",
+      "problem": "The id set does not detect duplicates. Reference issues are labeled with mod.id, not the real filename.",
+      "impact": "Two modules can share an id, and a reference error can name a file that is not the one on disk.",
+      "containmentRule": "Keep one module per file and make the file name match the id. Do not add a second module that reuses an id.",
+      "suggestedFix": "Reject duplicate ids and compare the filename stem to mod.id.",
+      "sourceFiles": ["src/cli/loader.ts"]
+    },
+    {
+      "id": "TD-SCH-04",
+      "title": "Flow step links are not validated",
+      "severity": "medium",
+      "category": "data-integrity",
+      "problem": "targetStepId, nextStepIds, businessRuleIds, and technicalDebtIds are not looked up.",
+      "impact": "Level 2 can draw an edge to a missing step, or a sidebar can scope rules to ids that do not exist, while validate still passes.",
+      "containmentRule": "When adding a transition, the target step must already exist in the same flow. Do not rely on validate to catch a typo.",
+      "suggestedFix": "After schema parse, walk flows and legacy journeySteps and report unknown step, rule, and debt ids.",
+      "sourceFiles": ["src/cli/loader.ts", "src/schema/index.ts"]
+    }
+  ],
+  "dependencies": []
+}

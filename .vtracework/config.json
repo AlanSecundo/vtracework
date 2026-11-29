@@ -1,0 +1,35 @@
+{
+  "projectName": "Vtracework",
+  "description": "CLI and visual explorer that loads .vtracework JSON, validates it, and renders a system map plus per-feature flow drill-down.",
+  "repositoryType": "library",
+  "couplingThresholds": {
+    "highFanIn": 4,
+    "highFanOut": 5
+  },
+  "layers": [
+    {
+      "id": "command-surface",
+      "name": "CLI Commands",
+      "order": 1,
+      "description": "Commander entry point: init, dev, and validate."
+    },
+    {
+      "id": "governance",
+      "name": "Schema & Validation",
+      "order": 2,
+      "description": "Zod contracts and the loader that checks files and cross-references."
+    },
+    {
+      "id": "local-runtime",
+      "name": "Local Dev Server",
+      "order": 3,
+      "description": "Hono API, SSE live reload, static UI, and filesystem watch."
+    },
+    {
+      "id": "visual-explorer",
+      "name": "Visual Canvas",
+      "order": 4,
+      "description": "React Flow workspace: Level 1 system map and Level 2 flow drill-down."
+    }
+  ]
+}

@@ -1,0 +1,672 @@
+{
+  "id": "visual-canvas-ui",
+  "name": "Visual Canvas",
+  "layerId": "visual-explorer",
+  "domain": "Architecture Explorer",
+  "role": "feature-domain",
+  "healthStatus": "attention-needed",
+  "architecturalNotes": "Level 2 drill-down reads flows[] first, then legacy journeySteps[]. Module cards and the sidebar step list still look only at journeySteps, so a flows-only module shows View Details and an empty step list until the user is inside the drill-down. App.tsx owns both levels.",
+  "entryPoint": "Browser at the dev URL, or Vite on port 5173 with /api proxied to 4444",
+  "summary": "Shows the whole system as a map, then lets someone open one feature and walk its branches.",
+  "overviewMarkdown": "## Overview\n`VtraceworkWorkspace` in `src/ui/src/App.tsx` is the whole product surface.\n\n**Level 1 — System Map** (`focusedModuleId === null`): search, Product Map vs Tech X-Ray, ELK layered top-to-bottom by `layer.order`. Product edges come from `navigatesTo`. Tech edges come from `dependencies` (unhealthy in rose, events dashed). Selecting a card computes blast radius. Double-click or Explore Flow enters Level 2.\n\n**Level 2 — Flow Drill-Down**: prefers `module.flows`. If that array is empty and `journeySteps` is not, it synthesizes one flow named Main User Flow. If both are empty, the canvas is replaced by an empty-state message. Otherwise steps lay out left-to-right. Transitions win over `nextStepIds`. Error edges are dashed rose, conditional edges are amber, default edges are animated indigo.\n\nThe sidebar scopes rules and debts to the selected step. Changing Product/Tech does not reset the camera; changing flow or returning to the map does.",
+  "paths": ["src/ui/**"],
+  "navigatesTo": [],
+  "flows": [
+    {
+      "id": "bootstrap-and-live-reload",
+      "name": "Open the Explorer",
+      "description": "First paint plus SSE refresh. Fetch failures are not handled.",
+      "steps": [
+        {
+          "id": "ui-boot-entry",
+          "stage": "entry-point",
+          "title": "Opens the explorer",
+          "userDescription": "Someone opens the Vtracework page.",
+          "technicalDetail": "main.tsx mounts <App/> inside React.StrictMode and ReactFlowProvider. Vite dev proxies /api to localhost:4444. The built UI is served by the Hono static handler.",
+          "sourceFile": "src/ui/src/main.tsx",
+          "businessRuleIds": [],
+          "technicalDebtIds": [],
+          "transitions": [{ "targetStepId": "ui-boot-fetch", "type": "default" }]
+        },
+        {
+          "id": "ui-boot-fetch",
+          "stage": "system-step",
+          "title": "Requests the map",
+          "userDescription": "The page asks the local server for the architecture.",
+          "technicalDetail": "fetchArchitecture: GET /api/architecture, setData, setLastUpdated. Also new EventSource('/api/events') listening only for 'reload'.",
+          "sourceFile": "src/ui/src/App.tsx",
+          "businessRuleIds": ["BR-UI-01"],
+          "technicalDebtIds": ["TD-UI-01"],
+          "transitions": [{ "targetStepId": "ui-boot-branch", "type": "default" }]
+        },
+        {
+          "id": "ui-boot-branch",
+          "stage": "branch",
+          "title": "Did the map arrive?",
+          "userDescription": "The page either keeps the loading line or draws the workspace.",
+          "technicalDetail": "if (!data) return the Loading Vtracework screen. There is no catch on fetch, so a network error leaves data null.",
+          "sourceFile": "src/ui/src/App.tsx",
+          "businessRuleIds": ["BR-UI-01"],
+          "technicalDebtIds": ["TD-UI-01"],
+          "transitions": [
+            { "targetStepId": "ui-boot-loading", "condition": "data is still null", "type": "error" },
+            { "targetStepId": "ui-boot-ready", "condition": "JSON received", "type": "conditional" }
+          ]
+        },
+        {
+          "id": "ui-boot-loading",
+          "stage": "outcome",
+          "title": "Stays on the loading screen",
+          "userDescription": "The page keeps saying it is loading. A failed request does not show an error or a retry button.",
+          "technicalDetail": "The early return does not read issues. Only a later successful setData leaves this screen.",
+          "sourceFile": "src/ui/src/App.tsx",
+          "businessRuleIds": [],
+          "technicalDebtIds": ["TD-UI-01"],
+          "transitions": []
+        },
+        {
+          "id": "ui-boot-ready",
+          "stage": "outcome",
+          "title": "Shows the workspace",
+          "userDescription": "The header, canvas, and optional warning banner appear on the system map.",
+          "technicalDetail": "issues.length > 0 renders a rose banner with only issues[0].file and issues[0].errors[0], plus the hint to run npx vtracework validate. SSE reload calls fetchArchitecture again without clearing focusedModuleId.",
+          "sourceFile": "src/ui/src/App.tsx",
+          "businessRuleIds": ["BR-UI-02"],
+          "technicalDebtIds": [],
+          "transitions": [{ "targetStepId": "ui-sse-branch", "condition": "Later file change", "type": "conditional" }]
+        },
+        {
+          "id": "ui-sse-branch",
+          "stage": "branch",
+          "title": "Which stream event?",
+          "userDescription": "A file save refreshes the map. The heartbeat does nothing visible.",
+          "technicalDetail": "addEventListener('reload', fetchArchitecture). The ping event has no listener. Cleanup closes EventSource.",
+          "sourceFile": "src/ui/src/App.tsx",
+          "businessRuleIds": ["BR-UI-02"],
+          "technicalDebtIds": [],
+          "transitions": [
+            { "targetStepId": "ui-sse-reload", "condition": "event reload", "type": "conditional" },
+            { "targetStepId": "ui-sse-ignore-ping", "condition": "event ping", "type": "fallback" }
+          ]
+        },
+        {
+          "id": "ui-sse-reload",
+          "stage": "outcome",
+          "title": "Refreshes without leaving the current view",
+          "userDescription": "The map updates in place. A feature that was open stays open, and the clock in the header changes.",
+          "technicalDetail": "setData replaces modules. focusedModuleId, activeFlowId, sidebar, and viewMode are not reset by the fetch.",
+          "sourceFile": "src/ui/src/App.tsx",
+          "businessRuleIds": ["BR-UI-02"],
+          "technicalDebtIds": [],
+          "transitions": []
+        },
+        {
+          "id": "ui-sse-ignore-ping",
+          "stage": "outcome",
+          "title": "Heartbeat is ignored",
+          "userDescription": "Nothing on screen changes when the server sends a keepalive.",
+          "technicalDetail": "No addEventListener('ping').",
+          "sourceFile": "src/ui/src/App.tsx",
+          "businessRuleIds": ["BR-UI-02"],
+          "technicalDebtIds": [],
+          "transitions": []
+        }
+      ]
+    },
+    {
+      "id": "level-1-system-map",
+      "name": "Level 1 System Map",
+      "description": "Default canvas: search, product vs tech edges, selection blast radius, and the jump into a feature.",
+      "steps": [
+        {
+          "id": "l1-entry",
+          "stage": "entry-point",
+          "title": "Lands on the system map",
+          "userDescription": "The developer sees every feature as a card, stacked by layer.",
+          "technicalDetail": "Graph effect takes the Level 1 branch when focusedModule && activeFlow is false. layoutElements(..., 'DOWN') with elk.partitioning by layerOrder. Camera fits only when lastFocusedFlowKey was not already system-map.",
+          "sourceFile": "src/ui/src/App.tsx",
+          "businessRuleIds": ["BR-UI-03"],
+          "technicalDebtIds": ["TD-UI-02"],
+          "transitions": [{ "targetStepId": "l1-lens-branch", "type": "default" }]
+        },
+        {
+          "id": "l1-lens-branch",
+          "stage": "branch",
+          "title": "Product Map or Tech X-Ray?",
+          "userDescription": "The header toggle chooses whether lines mean user navigation or code dependencies.",
+          "technicalDetail": "viewMode 'product' | 'tech'. Tech cards are taller (235 vs 195) and show fan-in, fan-out, debt count, and cycle badge.",
+          "sourceFile": "src/ui/src/App.tsx",
+          "businessRuleIds": ["BR-UI-03"],
+          "technicalDebtIds": [],
+          "transitions": [
+            { "targetStepId": "l1-product-edges", "condition": "Product Map", "type": "conditional" },
+            { "targetStepId": "l1-tech-edges", "condition": "Tech X-Ray", "type": "conditional" }
+          ]
+        },
+        {
+          "id": "l1-product-edges",
+          "stage": "system-step",
+          "title": "Draws navigation links",
+          "userDescription": "Lines connect features the way a person moves between them.",
+          "technicalDetail": "For each navigatesTo, skip targets hidden by search. Highlight if either end is the selected card. Color #38bdf8 when highlighted, else #475569.",
+          "sourceFile": "src/ui/src/App.tsx",
+          "businessRuleIds": ["BR-UI-04"],
+          "technicalDebtIds": [],
+          "transitions": [{ "targetStepId": "l1-interact-branch", "type": "default" }]
+        },
+        {
+          "id": "l1-tech-edges",
+          "stage": "system-step",
+          "title": "Draws dependency links",
+          "userDescription": "Lines show which feature uses which, including unhealthy and event-style links.",
+          "technicalDetail": "dependencies[]. Unhealthy stroke #f43f5e. Highlighted #818cf8. type event is dashed #34d399 and animated. Label is dep.purpose only when highlighted. Search-hidden targets are skipped.",
+          "sourceFile": "src/ui/src/App.tsx",
+          "businessRuleIds": ["BR-UI-04"],
+          "technicalDebtIds": [],
+          "transitions": [{ "targetStepId": "l1-interact-branch", "type": "default" }]
+        },
+        {
+          "id": "l1-interact-branch",
+          "stage": "branch",
+          "title": "Search, select, or open a feature?",
+          "userDescription": "The developer filters the map, inspects one card, or goes into its flow.",
+          "technicalDetail": "Search matches name, summary, entryPoint, business rule titles, and debt titles. Click sets sidebarModuleId. Pane click clears it. Double-click and the card button call handleExploreFlow. Blast radius is skipped while a feature is focused.",
+          "sourceFile": "src/ui/src/App.tsx",
+          "businessRuleIds": ["BR-UI-05"],
+          "technicalDebtIds": ["TD-UI-03"],
+          "transitions": [
+            { "targetStepId": "l1-filtered", "condition": "Search text", "type": "conditional" },
+            { "targetStepId": "l1-selected", "condition": "Single click", "type": "conditional" },
+            { "targetStepId": "l1-cleared", "condition": "Click empty canvas", "type": "fallback" },
+            { "targetStepId": "l2-entry", "condition": "Double-click or Explore Flow", "type": "conditional" }
+          ]
+        },
+        {
+          "id": "l1-filtered",
+          "stage": "outcome",
+          "title": "Shows matching cards only",
+          "userDescription": "Cards that do not match the search disappear, and lines to them disappear too.",
+          "technicalDetail": "filteredModules drives rawNodes. Edges require visibleIds.has(target). An empty query returns every module.",
+          "sourceFile": "src/ui/src/App.tsx",
+          "businessRuleIds": ["BR-UI-04"],
+          "technicalDebtIds": [],
+          "transitions": []
+        },
+        {
+          "id": "l1-selected",
+          "stage": "outcome",
+          "title": "Highlights the blast radius",
+          "userDescription": "The chosen feature opens in the side panel, and related cards stay bright while the rest fade.",
+          "technicalDetail": "getBlastRadius: selectionState selected, direct-dependent (amber), transitive-dependent, direct-dependency (cyan), or dimmed at opacity 25. Sidebar opens DocSidebar. Coupling metrics come from dependency edges only, not navigatesTo.",
+          "sourceFile": "src/ui/src/utils/graphMetrics.ts",
+          "businessRuleIds": ["BR-UI-05"],
+          "technicalDebtIds": [],
+          "transitions": []
+        },
+        {
+          "id": "l1-cleared",
+          "stage": "outcome",
+          "title": "Clears the selection",
+          "userDescription": "The side panel closes and every card returns to full strength.",
+          "technicalDetail": "onPaneClick when not focused sets sidebarModuleId to null. selectionState falls back to none.",
+          "sourceFile": "src/ui/src/App.tsx",
+          "businessRuleIds": [],
+          "technicalDebtIds": [],
+          "transitions": []
+        }
+      ]
+    },
+    {
+      "id": "level-2-flow-drilldown",
+      "name": "Level 2 Flow Drill-Down",
+      "description": "One feature's flows, including the empty-flow branch and how edges encode conditions.",
+      "steps": [
+        {
+          "id": "l2-entry",
+          "stage": "entry-point",
+          "title": "Opens a feature",
+          "userDescription": "The developer asks to see the steps inside one feature.",
+          "technicalDetail": "handleExploreFlow(moduleId) sets focusedModuleId, clears activeFlowId and selectedStepId, and selects that module in the sidebar. Header shows the feature name plus Back to Map.",
+          "sourceFile": "src/ui/src/App.tsx",
+          "businessRuleIds": ["BR-UI-06"],
+          "technicalDebtIds": ["TD-UI-03"],
+          "transitions": [{ "targetStepId": "l2-flow-source-branch", "type": "default" }]
+        },
+        {
+          "id": "l2-flow-source-branch",
+          "stage": "branch",
+          "title": "Where are the steps stored?",
+          "userDescription": "The explorer looks for named flows, then for an older single step list, then gives up.",
+          "technicalDetail": "If flows.length > 0 use them. Else if journeySteps.length > 0 wrap as id default-flow name Main User Flow. Else moduleFlows is empty.",
+          "sourceFile": "src/ui/src/App.tsx",
+          "businessRuleIds": ["BR-UI-06"],
+          "technicalDebtIds": ["TD-UI-03"],
+          "transitions": [
+            { "targetStepId": "l2-pick-flow", "condition": "flows[] present", "type": "conditional" },
+            { "targetStepId": "l2-legacy-flow", "condition": "Only journeySteps[]", "type": "fallback" },
+            { "targetStepId": "l2-empty", "condition": "No steps at all", "type": "error" }
+          ]
+        },
+        {
+          "id": "l2-empty",
+          "stage": "outcome",
+          "title": "Says this feature has no flow",
+          "userDescription": "The canvas is replaced by a short message and a way back to the map. React Flow is not mounted.",
+          "technicalDetail": "focusedModule && moduleFlows.length === 0 renders the empty state. Return to System Map calls handleBackToSystemMap.",
+          "sourceFile": "src/ui/src/App.tsx",
+          "businessRuleIds": [],
+          "technicalDebtIds": [],
+          "transitions": [{ "targetStepId": "l2-back", "condition": "Return to System Map", "type": "fallback" }]
+        },
+        {
+          "id": "l2-legacy-flow",
+          "stage": "system-step",
+          "title": "Treats the old list as one flow",
+          "userDescription": "A feature mapped the older way still opens as a single step sequence.",
+          "technicalDetail": "Synthetic FeatureFlow id default-flow. No flow tabs, because moduleFlows.length is 1.",
+          "sourceFile": "src/ui/src/App.tsx",
+          "businessRuleIds": ["BR-UI-06"],
+          "technicalDebtIds": ["TD-UI-03"],
+          "transitions": [{ "targetStepId": "l2-draw", "type": "default" }]
+        },
+        {
+          "id": "l2-pick-flow",
+          "stage": "branch",
+          "title": "Which flow inside the feature?",
+          "userDescription": "If the feature has several flows, tabs appear. Otherwise the only flow opens immediately.",
+          "technicalDetail": "activeFlow = find(activeFlowId) ?? moduleFlows[0]. Tabs render only when moduleFlows.length > 1. Choosing a tab sets activeFlowId and clears selectedStepId.",
+          "sourceFile": "src/ui/src/App.tsx",
+          "businessRuleIds": ["BR-UI-07"],
+          "technicalDebtIds": [],
+          "transitions": [
+            { "targetStepId": "l2-draw", "condition": "One flow, or a tab chosen", "type": "conditional" }
+          ]
+        },
+        {
+          "id": "l2-draw",
+          "stage": "system-step",
+          "title": "Lays out steps left to right",
+          "userDescription": "Each step becomes a card. Arrows show the default path and the labeled branches.",
+          "technicalDetail": "JourneyStepNode width 290. Height 200 in tech mode when technicalDetail is set, else 150. Edges: transitions if non-empty, else nextStepIds as type default. error #f43f5e dashed, conditional #f59e0b, default #818cf8 animated. layoutElements direction RIGHT. Camera setCenter on the entry-point node only when the flow key changes.",
+          "sourceFile": "src/ui/src/App.tsx",
+          "businessRuleIds": ["BR-UI-07", "BR-UI-08"],
+          "technicalDebtIds": ["TD-UI-02"],
+          "transitions": [{ "targetStepId": "l2-step-branch", "type": "default" }]
+        },
+        {
+          "id": "l2-step-branch",
+          "stage": "branch",
+          "title": "Inspect a step, switch lens, or go back?",
+          "userDescription": "The developer can read one step, flip Product/Tech, change flow, or return to the system map.",
+          "technicalDetail": "onNodeClick in a focused feature sets selectedStepId. onPaneClick clears the step but keeps the module sidebar. viewMode tech reveals technicalDetail on the card. Double-click does nothing while focused. Back to Map and the logo call handleBackToSystemMap.",
+          "sourceFile": "src/ui/src/App.tsx",
+          "businessRuleIds": ["BR-UI-08"],
+          "technicalDebtIds": [],
+          "transitions": [
+            { "targetStepId": "l2-step-selected", "condition": "Click a step", "type": "conditional" },
+            { "targetStepId": "l2-step-cleared", "condition": "Click empty canvas", "type": "fallback" },
+            { "targetStepId": "l2-back", "condition": "Back to Map", "type": "conditional" }
+          ]
+        },
+        {
+          "id": "l2-step-selected",
+          "stage": "outcome",
+          "title": "Side panel scopes to that step",
+          "userDescription": "The panel title becomes the step. Rules and known issues shrink to what that step cites.",
+          "technicalDetail": "DocSidebar resets the tab to overview when module id or step id changes. scopedBusinessRules and scopedDebts filter by businessRuleIds and technicalDebtIds. Connections tab is hidden while a step is active. The overview step list and the Open Step-by-Step button still read journeySteps only, so they stay hidden when steps live in flows[].",
+          "sourceFile": "src/ui/src/components/DocSidebar.tsx",
+          "businessRuleIds": ["BR-UI-09"],
+          "technicalDebtIds": ["TD-UI-03"],
+          "transitions": []
+        },
+        {
+          "id": "l2-step-cleared",
+          "stage": "outcome",
+          "title": "Step details close",
+          "userDescription": "The panel returns to the feature overview. The flow stays on screen.",
+          "technicalDetail": "setSelectedStepId(null) without clearing focusedModuleId.",
+          "sourceFile": "src/ui/src/App.tsx",
+          "businessRuleIds": [],
+          "technicalDebtIds": [],
+          "transitions": []
+        },
+        {
+          "id": "l2-back",
+          "stage": "outcome",
+          "title": "Returns to the system map",
+          "userDescription": "The feature steps close and the layer map fits on screen again.",
+          "technicalDetail": "handleBackToSystemMap clears focusedModuleId, activeFlowId, and selectedStepId. It does not clear sidebarModuleId. lastFocusedFlowKey becomes system-map and fitView runs.",
+          "sourceFile": "src/ui/src/App.tsx",
+          "businessRuleIds": ["BR-UI-08"],
+          "technicalDebtIds": [],
+          "transitions": []
+        }
+      ]
+    },
+    {
+      "id": "sidebar-disclosure",
+      "name": "Side Panel Disclosure",
+      "description": "Overview, rules, known issues, and connections, with a different cut when a step is selected.",
+      "steps": [
+        {
+          "id": "side-entry",
+          "stage": "entry-point",
+          "title": "A feature is selected",
+          "userDescription": "The right-hand panel opens for the selected feature.",
+          "technicalDetail": "DocSidebar returns null when module or metrics is missing. Width 480. Tabs: overview, rules, debts, and coupling (hidden when activeStep is set).",
+          "sourceFile": "src/ui/src/components/DocSidebar.tsx",
+          "businessRuleIds": ["BR-UI-09"],
+          "technicalDebtIds": [],
+          "transitions": [{ "targetStepId": "side-tab-branch", "type": "default" }]
+        },
+        {
+          "id": "side-tab-branch",
+          "stage": "branch",
+          "title": "Which tab?",
+          "userDescription": "The reader picks an overview, the rules, the known issues, or the connections.",
+          "technicalDetail": "useEffect resets activeTab to overview on module.id or activeStep.id change, so picking a new card always lands on overview.",
+          "sourceFile": "src/ui/src/components/DocSidebar.tsx",
+          "businessRuleIds": ["BR-UI-09"],
+          "technicalDebtIds": [],
+          "transitions": [
+            { "targetStepId": "side-overview", "condition": "Overview", "type": "conditional" },
+            { "targetStepId": "side-rules", "condition": "Rules", "type": "conditional" },
+            { "targetStepId": "side-debts", "condition": "Known Issues", "type": "conditional" },
+            { "targetStepId": "side-coupling", "condition": "Connections, and no step selected", "type": "conditional" }
+          ]
+        },
+        {
+          "id": "side-overview",
+          "stage": "outcome",
+          "title": "Reads the overview",
+          "userDescription": "The panel shows the feature note, the write-up, and in Tech X-Ray the file paths.",
+          "technicalDetail": "architecturalNotes banner switches on healthStatus exemplary / critical-debt / other. overviewMarkdown via react-markdown. paths only when isTechMode. High fan-in or inCycle banner only in tech mode and only when no step is selected. Fan-in uses couplingThresholds.highFanIn.",
+          "sourceFile": "src/ui/src/components/DocSidebar.tsx",
+          "businessRuleIds": ["BR-UI-05"],
+          "technicalDebtIds": ["TD-UI-03"],
+          "transitions": []
+        },
+        {
+          "id": "side-rules",
+          "stage": "outcome",
+          "title": "Reads rules and guardrails",
+          "userDescription": "Business rules are listed. Guardrails appear for the whole feature, not for a single step.",
+          "technicalDetail": "Constraints render only when !activeStep. Events render only in tech mode and only when !activeStep. A step with no matching businessRuleIds shows the empty copy.",
+          "sourceFile": "src/ui/src/components/DocSidebar.tsx",
+          "businessRuleIds": [],
+          "technicalDebtIds": [],
+          "transitions": []
+        },
+        {
+          "id": "side-debts",
+          "stage": "outcome",
+          "title": "Reads containment rules",
+          "userDescription": "Each known issue shows what happens, the impact, and how not to make it worse. The refactor note is tech-only.",
+          "technicalDetail": "suggestedFix is behind isTechMode. Empty scope shows a green no-debt message.",
+          "sourceFile": "src/ui/src/components/DocSidebar.tsx",
+          "businessRuleIds": [],
+          "technicalDebtIds": [],
+          "transitions": []
+        },
+        {
+          "id": "side-coupling",
+          "stage": "branch",
+          "title": "Jump to a connected feature?",
+          "userDescription": "The panel lists who uses this feature and what it uses. Choosing one returns to the map with that feature selected.",
+          "technicalDetail": "onNavigateToModule clears focusedModuleId, sets sidebarModuleId, clears selectedStepId. Instability grid is tech-only. Metrics ignore navigatesTo.",
+          "sourceFile": "src/ui/src/components/DocSidebar.tsx",
+          "businessRuleIds": ["BR-UI-05"],
+          "technicalDebtIds": [],
+          "transitions": [
+            { "targetStepId": "side-jumped", "condition": "Click a connected feature", "type": "conditional" }
+          ]
+        },
+        {
+          "id": "side-jumped",
+          "stage": "outcome",
+          "title": "Selects the other feature on the map",
+          "userDescription": "Drill-down closes and the other feature is selected on the system map.",
+          "technicalDetail": "Does not call handleExploreFlow. Level 1 selection and blast radius apply on the next render.",
+          "sourceFile": "src/ui/src/App.tsx",
+          "businessRuleIds": [],
+          "technicalDebtIds": [],
+          "transitions": []
+        }
+      ]
+    }
+  ],
+  "journeySteps": [],
+  "submodules": [
+    {
+      "id": "system-map",
+      "name": "Level 1 System Map",
+      "type": "feature",
+      "summary": "Layered module cards and navigation or dependency edges.",
+      "description": "ModuleNode renders health, summary, entry point, and in tech mode the coupling badges. The footer counts journeySteps only.",
+      "entryPoints": ["src/ui/src/App.tsx", "src/ui/src/components/ModuleNode.tsx"],
+      "dependsOnSubmodules": ["layout-and-metrics"]
+    },
+    {
+      "id": "flow-drilldown",
+      "name": "Level 2 Flow Drill-Down",
+      "type": "business-flow",
+      "summary": "Horizontal step graph with conditional and error edges.",
+      "description": "JourneyStepNode maps stage to icon and color, including branch. Selection ring overrides the stage border.",
+      "entryPoints": ["src/ui/src/App.tsx", "src/ui/src/components/JourneyStepNode.tsx"],
+      "dependsOnSubmodules": ["system-map", "layout-and-metrics"]
+    },
+    {
+      "id": "doc-sidebar",
+      "name": "Documentation Sidebar",
+      "type": "feature",
+      "summary": "Progressive disclosure of overview, rules, debts, and connections.",
+      "description": "Step selection scopes rules and debts. Coupling navigation exits drill-down.",
+      "entryPoints": ["src/ui/src/components/DocSidebar.tsx"],
+      "dependsOnSubmodules": ["system-map"]
+    },
+    {
+      "id": "layout-and-metrics",
+      "name": "Layout and Graph Metrics",
+      "type": "subdomain",
+      "summary": "ELK positions and fan-in, instability, cycles, and blast radius.",
+      "description": "elkLayout partitions vertically by layer order and routes splines. graphMetrics uses dependency edges only. Instability is fanOut / (fanIn + fanOut). Cycle detection is DFS on dependencies.",
+      "entryPoints": ["src/ui/src/utils/elkLayout.ts", "src/ui/src/utils/graphMetrics.ts"],
+      "dependsOnSubmodules": []
+    }
+  ],
+  "businessRules": [
+    {
+      "id": "BR-UI-01",
+      "title": "No data means the loading screen",
+      "description": "Until the architecture JSON is stored in state, the workspace is replaced by Loading Vtracework. Issues are not shown on that screen.",
+      "rationale": "The canvas needs config.layers before it can place cards.",
+      "edgeCases": ["A rejected fetch never sets data, so the loading screen is permanent."],
+      "sourceFiles": ["src/ui/src/App.tsx"]
+    },
+    {
+      "id": "BR-UI-02",
+      "title": "Live reload listens only for reload",
+      "description": "EventSource on /api/events refetches on reload and ignores ping. Refetch does not reset the open feature, the selected step, search, or the product/tech lens.",
+      "rationale": "An AI editing JSON should update the graph the developer is already looking at.",
+      "edgeCases": ["The banner shows only the first issue of the first file after each refresh."],
+      "sourceFiles": ["src/ui/src/App.tsx"]
+    },
+    {
+      "id": "BR-UI-03",
+      "title": "Level 1 is the default and uses vertical layers",
+      "description": "With no focused feature, nodes are partitioned by layer.order and laid out downward. Product Map is the initial viewMode.",
+      "rationale": "The first screen is the system, not a single flow.",
+      "edgeCases": ["A module whose layerId is missing from the loaded config uses layerOrder 99 and the raw layer id as the label."],
+      "sourceFiles": ["src/ui/src/App.tsx", "src/ui/src/utils/elkLayout.ts"]
+    },
+    {
+      "id": "BR-UI-04",
+      "title": "The lens chooses the edge set",
+      "description": "Product Map draws navigatesTo. Tech X-Ray draws dependencies and hides navigatesTo. Search removes both the card and any edge whose other end is hidden.",
+      "rationale": "Product readers should not see import edges, and engineers should not see product navigation as if it were a dependency.",
+      "edgeCases": ["A dependency and a navigatesTo between the same pair are never drawn at the same time."],
+      "sourceFiles": ["src/ui/src/App.tsx"]
+    },
+    {
+      "id": "BR-UI-05",
+      "title": "Blast radius is a Level 1 selection effect",
+      "description": "getBlastRadius runs only when a module is selected and no feature is focused. Direct dependents, their dependents, and direct dependencies are styled differently. Fan-in and cycles use dependency edges, not navigatesTo.",
+      "rationale": "The highlight answers who breaks if this feature changes, which is a code relationship.",
+      "edgeCases": ["Transitive dependents are only one extra hop, not the full graph."],
+      "sourceFiles": ["src/ui/src/utils/graphMetrics.ts", "src/ui/src/App.tsx"]
+    },
+    {
+      "id": "BR-UI-06",
+      "title": "Drill-down prefers flows over journeySteps",
+      "description": "Non-empty flows[] win. journeySteps are used only as a single synthetic flow when flows is empty. Both empty shows the empty state instead of React Flow.",
+      "rationale": "Newer maps can hold several branching flows per feature without dropping older files.",
+      "edgeCases": ["If both arrays are filled, journeySteps are ignored by the canvas and still drive the card footer and the sidebar list."],
+      "sourceFiles": ["src/ui/src/App.tsx"]
+    },
+    {
+      "id": "BR-UI-07",
+      "title": "Step edges prefer transitions",
+      "description": "A step with a non-empty transitions array does not also emit nextStepIds edges. Empty transitions fall back to nextStepIds as type default. Error edges are dashed. Conditional edges are amber. Default edges animate.",
+      "rationale": "Branches must stay visible instead of being collapsed into one arrow.",
+      "edgeCases": ["A transition whose target step id does not exist still becomes an edge. ELK and React Flow then point at a missing node."],
+      "sourceFiles": ["src/ui/src/App.tsx"]
+    },
+    {
+      "id": "BR-UI-08",
+      "title": "The camera recenters only when the view identity changes",
+      "description": "Level 2 recenters on the entry-point step when focusedModule.id:activeFlow.id changes. Level 1 calls fitView when the key changes to system-map. Clicks, search, and the product/tech toggle do not move the camera.",
+      "rationale": "Inspecting a card should not throw the user back to the origin.",
+      "edgeCases": ["The first entry-point step found wins when a flow has more than one. If none exist, the first laid-out node is used."],
+      "sourceFiles": ["src/ui/src/App.tsx"]
+    },
+    {
+      "id": "BR-UI-09",
+      "title": "A selected step narrows the side panel",
+      "description": "Rules and debts shown for a step are only those whose ids are listed on that step. Constraints, events, and the connections tab are feature-level and hidden while a step is selected. Switching module or step resets the tab to overview.",
+      "rationale": "The reader should see the rule that fires on that branch, not the whole feature catalog.",
+      "edgeCases": ["businessRuleIds that do not match any rule produce an empty rules tab with no warning."],
+      "sourceFiles": ["src/ui/src/components/DocSidebar.tsx"]
+    }
+  ],
+  "constraints": [
+    {
+      "id": "CONST-UI-01",
+      "rule": "Do not fetch module JSON from disk inside the canvas",
+      "reason": "The browser only knows what GET /api/architecture returned. A second parser would drift from validate.",
+      "enforcement": "architectural"
+    },
+    {
+      "id": "CONST-UI-02",
+      "rule": "Do not draw navigatesTo edges in Tech X-Ray or dependency edges in Product Map",
+      "reason": "The lens is the only control that switches those meanings.",
+      "enforcement": "architectural"
+    },
+    {
+      "id": "CONST-UI-03",
+      "rule": "New step lists belong in flows[], and card chrome must not assume journeySteps is the only source",
+      "reason": "Level 2 already prefers flows. ModuleNode and DocSidebar still count journeySteps, so flows-only features look empty on the card.",
+      "enforcement": "convention"
+    }
+  ],
+  "events": [
+    {
+      "name": "reload",
+      "direction": "subscribes",
+      "description": "EventSource listener that refetches /api/architecture.",
+      "payloadSummary": "{ event, filePath, ts }",
+      "sideEffects": ["Replaces architecture state and updates the header timestamp"]
+    },
+    {
+      "name": "ping",
+      "direction": "subscribes",
+      "description": "Received on the same EventSource but deliberately not handled.",
+      "payloadSummary": "ok",
+      "sideEffects": []
+    }
+  ],
+  "technicalDebts": [
+    {
+      "id": "TD-UI-01",
+      "title": "Failed architecture fetch has no error state",
+      "severity": "medium",
+      "category": "legacy",
+      "problem": "fetchArchitecture has no try/catch and does not check res.ok. The only gate is if (!data).",
+      "impact": "If the API is down or returns non-JSON, the page stays on Loading Vtracework with no retry.",
+      "containmentRule": "Do not add a third request on mount without handling rejection. Keep the EventSource setup in the same effect.",
+      "suggestedFix": "Store an error string and render it in place of the infinite loading line.",
+      "sourceFiles": ["src/ui/src/App.tsx"]
+    },
+    {
+      "id": "TD-UI-02",
+      "title": "The workspace component owns both graph levels",
+      "severity": "medium",
+      "category": "legacy",
+      "problem": "VtraceworkWorkspace in App.tsx builds Level 1 and Level 2, holds selection, search, lens, SSE, and camera state in one component of about 600 lines.",
+      "impact": "A change to edge styling or to drill-down selection risks the system map camera and the banner.",
+      "containmentRule": "Do not add another view level inside VtraceworkWorkspace. Put new graph math in elkLayout or graphMetrics.",
+      "suggestedFix": "Split system-map and flow-drilldown into child components that receive the already loaded architecture.",
+      "sourceFiles": ["src/ui/src/App.tsx"]
+    },
+    {
+      "id": "TD-UI-03",
+      "title": "Cards and the sidebar ignore flows[]",
+      "severity": "high",
+      "category": "legacy",
+      "problem": "ModuleNode sets hasSteps from journeySteps.length only. DocSidebar's Open Step-by-Step button and the numbered step list do the same. Level 2 already prefers flows.",
+      "impact": "A feature documented only with flows shows View Details and a rule count, and the sidebar has no step index, even though Explore Flow opens the real branches.",
+      "containmentRule": "Do not add new user flows to journeySteps just to light up the card. Fix the readers to count flows[].steps.",
+      "suggestedFix": "Derive step count from flows when non-empty, and list those steps in the sidebar.",
+      "sourceFiles": ["src/ui/src/components/ModuleNode.tsx", "src/ui/src/components/DocSidebar.tsx"]
+    },
+    {
+      "id": "TD-UI-04",
+      "title": "The canvas imports a CLI loader type",
+      "severity": "medium",
+      "category": "coupling",
+      "problem": "App.tsx imports LoadedArchitecture from src/cli/loader.ts. The UI build reaches into the CLI package path for a type the schema module could own.",
+      "impact": "Moving the loader, or building the UI without the CLI sources, breaks the canvas even though the browser never calls loadArchitecture.",
+      "containmentRule": "Do not import startServer, runInit, or other CLI runtime values into src/ui. Type-only loader imports should not grow into runtime imports.",
+      "suggestedFix": "Move LoadedArchitecture and ValidationIssue next to the Zod schemas and import them from src/schema.",
+      "sourceFiles": ["src/ui/src/App.tsx", "src/cli/loader.ts"]
+    }
+  ],
+  "dependencies": [
+    {
+      "targetModuleId": "schema-validator",
+      "targetSubmoduleId": "zod-schemas",
+      "consumedArtifacts": ["ModuleDefinition", "JourneyStep", "FeatureFlow"],
+      "type": "direct-call",
+      "purpose": "Cards, steps, and the sidebar are typed by the same Zod module contract.",
+      "couplingLevel": "moderate",
+      "isHealthy": true
+    },
+    {
+      "targetModuleId": "schema-validator",
+      "targetSubmoduleId": "architecture-loader",
+      "consumedArtifacts": ["LoadedArchitecture"],
+      "type": "direct-call",
+      "purpose": "The workspace types the API payload as the loader's return type.",
+      "couplingLevel": "tight",
+      "isHealthy": false,
+      "antiPatternNote": "The React app imports a type from src/cli/loader.ts. The canvas should depend on the schema package, not on the CLI file that reads the filesystem."
+    },
+    {
+      "targetModuleId": "local-dev-server",
+      "targetSubmoduleId": "architecture-api",
+      "consumedArtifacts": ["GET /api/architecture"],
+      "type": "http-rpc",
+      "purpose": "Initial load and every SSE refresh read the map from this route.",
+      "couplingLevel": "loose",
+      "isHealthy": true
+    },
+    {
+      "targetModuleId": "local-dev-server",
+      "targetSubmoduleId": "sse-channel",
+      "consumedArtifacts": ["EventSource /api/events", "reload"],
+      "type": "event",
+      "purpose": "The canvas refetches when the server publishes reload. ping is ignored.",
+      "couplingLevel": "loose",
+      "isHealthy": true
+    }
+  ]
+}

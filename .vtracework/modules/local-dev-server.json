@@ -1,0 +1,324 @@
+{
+  "id": "local-dev-server",
+  "name": "Local Dev Server",
+  "layerId": "local-runtime",
+  "domain": "Developer Tooling",
+  "role": "integration",
+  "healthStatus": "attention-needed",
+  "architecturalNotes": "startServer is the live-reload runtime. It reuses loadArchitecture for the API, watches .vtracework, and serves dist/ui. The static root is computed relative to process.cwd().",
+  "entryPoint": "vtracework dev (default http://localhost:4444)",
+  "summary": "Serves the architecture API, pushes reload events when the map changes, and hosts the built canvas.",
+  "overviewMarkdown": "## Overview\n`startServer(rootDir, port)` builds a Hono app and returns `http://localhost:${port}`.\n\nRoutes, in order:\n- `GET /api/architecture` returns `loadArchitecture(rootDir)` as JSON, issues included.\n- `GET /api/events` is an SSE stream: clients register for `reload`, disconnects unsubscribe, and a loop writes `ping` every 25 seconds.\n- `/*` serves `dist/ui` via `serveStatic`. The root option is `path.relative(process.cwd(), dist/ui)`.\n\nA chokidar watcher on `.vtracework` (`ignoreInitial: true`) notifies every SSE client with `{ event, filePath, ts }` on any filesystem event.\n\nSIGINT and SIGTERM clear clients, close the watcher, close the server, and `process.exit(0)`.",
+  "paths": ["src/cli/server.ts"],
+  "navigatesTo": ["visual-canvas-ui"],
+  "flows": [
+    {
+      "id": "server-boot",
+      "name": "Boot, Serve, and Shut Down",
+      "description": "Process lifetime of vtracework dev after the CLI hands off.",
+      "steps": [
+        {
+          "id": "srv-entry",
+          "stage": "entry-point",
+          "title": "dev asks for a server",
+          "userDescription": "The CLI starts the local server for this project and port.",
+          "technicalDetail": "startServer(rootDir, port) in src/cli/server.ts. clients is an in-memory Set of SSE send functions.",
+          "sourceFile": "src/cli/server.ts",
+          "businessRuleIds": ["BR-SRV-01"],
+          "technicalDebtIds": [],
+          "transitions": [{ "targetStepId": "srv-routes", "type": "default" }]
+        },
+        {
+          "id": "srv-routes",
+          "stage": "system-step",
+          "title": "Registers API, events, and static files",
+          "userDescription": "The server prepares the data endpoint, the live channel, and the explorer files.",
+          "technicalDetail": "app.get /api/architecture, app.get /api/events, app.use /* serveStatic. uiDistPath = path.resolve(__dirname, '../ui') which is dist/ui when running the built CLI.",
+          "sourceFile": "src/cli/server.ts",
+          "businessRuleIds": ["BR-SRV-01"],
+          "technicalDebtIds": ["TD-SRV-01"],
+          "transitions": [{ "targetStepId": "srv-watch", "type": "default" }]
+        },
+        {
+          "id": "srv-watch",
+          "stage": "system-step",
+          "title": "Watches the map folder",
+          "userDescription": "The server starts listening for edits under the map folder, ignoring the files already there.",
+          "technicalDetail": "chokidar.watch(rootDir/.vtracework, { ignoreInitial: true }).on('all', ...). Payload JSON.stringify({ event, filePath: relative, ts }). clients.forEach(notify).",
+          "sourceFile": "src/cli/server.ts",
+          "businessRuleIds": ["BR-SRV-02"],
+          "technicalDebtIds": ["TD-SRV-02"],
+          "transitions": [{ "targetStepId": "srv-listen", "type": "default" }]
+        },
+        {
+          "id": "srv-listen",
+          "stage": "outcome",
+          "title": "Listens until interrupted",
+          "userDescription": "The explorer URL is live. The process stays up until Ctrl+C or SIGTERM.",
+          "technicalDetail": "serve({ fetch: app.fetch, port }). Returns the URL string. SIGINT and SIGTERM call shutdown.",
+          "sourceFile": "src/cli/server.ts",
+          "businessRuleIds": ["BR-SRV-04"],
+          "technicalDebtIds": ["TD-SRV-01"],
+          "transitions": [{ "targetStepId": "srv-shutdown", "condition": "SIGINT or SIGTERM", "type": "fallback" }]
+        },
+        {
+          "id": "srv-shutdown",
+          "stage": "outcome",
+          "title": "Stops watchers and exits",
+          "userDescription": "The terminal says the server is shutting down and the process ends.",
+          "technicalDetail": "clients.clear(); watcher.close(); server.close(); process.exit(0). watcher.close errors are swallowed.",
+          "sourceFile": "src/cli/server.ts",
+          "businessRuleIds": ["BR-SRV-04"],
+          "technicalDebtIds": [],
+          "transitions": []
+        }
+      ]
+    },
+    {
+      "id": "architecture-request",
+      "name": "Architecture API",
+      "description": "How a browser load gets config, modules, and issues.",
+      "steps": [
+        {
+          "id": "api-entry",
+          "stage": "entry-point",
+          "title": "Browser asks for the map",
+          "userDescription": "The explorer requests the current architecture.",
+          "technicalDetail": "GET /api/architecture",
+          "sourceFile": "src/cli/server.ts",
+          "businessRuleIds": [],
+          "technicalDebtIds": [],
+          "transitions": [{ "targetStepId": "api-load", "type": "default" }]
+        },
+        {
+          "id": "api-load",
+          "stage": "system-step",
+          "title": "Reloads files from disk",
+          "userDescription": "The server reads and checks the map again. It does not cache the last result.",
+          "technicalDetail": "const data = await loadArchitecture(rootDir); return c.json(data).",
+          "sourceFile": "src/cli/server.ts",
+          "businessRuleIds": ["BR-SRV-01"],
+          "technicalDebtIds": [],
+          "transitions": [{ "targetStepId": "api-json", "type": "default" }]
+        },
+        {
+          "id": "api-json",
+          "stage": "outcome",
+          "title": "Returns JSON even when issues exist",
+          "userDescription": "The explorer receives the map and any problems. HTTP status stays successful.",
+          "technicalDetail": "c.json(data) does not branch on data.issues.length. The canvas renders the banner.",
+          "sourceFile": "src/cli/server.ts",
+          "businessRuleIds": ["BR-SRV-01"],
+          "technicalDebtIds": [],
+          "transitions": []
+        }
+      ]
+    },
+    {
+      "id": "sse-live-reload",
+      "name": "SSE Live Reload",
+      "description": "Reload push when .vtracework changes, plus the keepalive ping.",
+      "steps": [
+        {
+          "id": "sse-entry",
+          "stage": "entry-point",
+          "title": "Explorer opens the event stream",
+          "userDescription": "The canvas subscribes so it can refresh when the map files change.",
+          "technicalDetail": "GET /api/events uses streamSSE. sendUpdate writes event 'reload'.",
+          "sourceFile": "src/cli/server.ts",
+          "businessRuleIds": ["BR-SRV-03"],
+          "technicalDebtIds": ["TD-SRV-02"],
+          "transitions": [{ "targetStepId": "sse-register", "type": "default" }]
+        },
+        {
+          "id": "sse-register",
+          "stage": "system-step",
+          "title": "Registers this browser",
+          "userDescription": "This tab is added to the set of listeners.",
+          "technicalDetail": "clients.add(sendUpdate). stream.onAbort deletes that callback.",
+          "sourceFile": "src/cli/server.ts",
+          "businessRuleIds": ["BR-SRV-03"],
+          "technicalDebtIds": [],
+          "transitions": [{ "targetStepId": "sse-wait-branch", "type": "default" }]
+        },
+        {
+          "id": "sse-wait-branch",
+          "stage": "branch",
+          "title": "Ping, file change, or disconnect?",
+          "userDescription": "The stream stays open, sends a heartbeat, or drops the tab when it leaves.",
+          "technicalDetail": "while(true) sleeps 25000ms then writes event 'ping' data 'ok'. Parallel chokidar 'all' calls every client. onAbort removes the client.",
+          "sourceFile": "src/cli/server.ts",
+          "businessRuleIds": ["BR-SRV-02", "BR-SRV-03"],
+          "technicalDebtIds": ["TD-SRV-02"],
+          "transitions": [
+            { "targetStepId": "sse-ping", "condition": "25s elapsed", "type": "conditional" },
+            { "targetStepId": "sse-reload", "condition": "File event under .vtracework", "type": "conditional" },
+            { "targetStepId": "sse-abort", "condition": "Client disconnects", "type": "fallback" }
+          ]
+        },
+        {
+          "id": "sse-ping",
+          "stage": "system-step",
+          "title": "Sends a keepalive",
+          "userDescription": "The connection stays warm. The canvas does not redraw for this signal.",
+          "technicalDetail": "stream.writeSSE({ event: 'ping', data: 'ok' }). The UI only listens for 'reload'. Loop then returns to the wait.",
+          "sourceFile": "src/cli/server.ts",
+          "businessRuleIds": ["BR-SRV-03"],
+          "technicalDebtIds": [],
+          "transitions": [{ "targetStepId": "sse-wait-branch", "type": "default" }]
+        },
+        {
+          "id": "sse-reload",
+          "stage": "outcome",
+          "title": "Pushes a reload event",
+          "userDescription": "Every open explorer is told which file changed.",
+          "technicalDetail": "event name reload. data is JSON { event, filePath, ts }. writeSSE inside sendUpdate is not awaited. SKILL.md changes notify too, because the whole directory is watched.",
+          "sourceFile": "src/cli/server.ts",
+          "businessRuleIds": ["BR-SRV-02"],
+          "technicalDebtIds": ["TD-SRV-02"],
+          "transitions": [{ "targetStepId": "sse-wait-branch", "type": "default" }]
+        },
+        {
+          "id": "sse-abort",
+          "stage": "outcome",
+          "title": "Drops the closed tab",
+          "userDescription": "A closed explorer stops receiving updates.",
+          "technicalDetail": "stream.onAbort -> clients.delete(sendUpdate). Shutdown also clients.clear().",
+          "sourceFile": "src/cli/server.ts",
+          "businessRuleIds": ["BR-SRV-03"],
+          "technicalDebtIds": [],
+          "transitions": []
+        }
+      ]
+    }
+  ],
+  "journeySteps": [],
+  "submodules": [
+    {
+      "id": "architecture-api",
+      "name": "Architecture API",
+      "type": "integration",
+      "summary": "GET /api/architecture returns a fresh load.",
+      "description": "No cache and no HTTP error status when issues.length > 0.",
+      "entryPoints": ["src/cli/server.ts"],
+      "dependsOnSubmodules": []
+    },
+    {
+      "id": "sse-channel",
+      "name": "SSE Channel",
+      "type": "integration",
+      "summary": "reload events plus a 25s ping.",
+      "description": "In-memory client set. Abort removes one client. File watcher fans out to all clients.",
+      "entryPoints": ["src/cli/server.ts"],
+      "dependsOnSubmodules": ["architecture-api"]
+    },
+    {
+      "id": "static-ui",
+      "name": "Static Canvas Host",
+      "type": "integration",
+      "summary": "Serves the prebuilt React app from dist/ui.",
+      "description": "serveStatic root is relative to process.cwd(), not an absolute path.",
+      "entryPoints": ["src/cli/server.ts"],
+      "dependsOnSubmodules": []
+    }
+  ],
+  "businessRules": [
+    {
+      "id": "BR-SRV-01",
+      "title": "API always re-reads the map",
+      "description": "Every GET /api/architecture calls loadArchitecture. Issues are part of the JSON body, not an error status.",
+      "rationale": "The canvas and the validate command must see the same loader result, including partial failures.",
+      "edgeCases": ["A request that arrives mid-write can observe a half-saved JSON file and return a malformed-JSON issue."],
+      "sourceFiles": ["src/cli/server.ts", "src/cli/loader.ts"]
+    },
+    {
+      "id": "BR-SRV-02",
+      "title": "Any change under .vtracework notifies listeners",
+      "description": "chokidar event 'all' with ignoreInitial. The payload is the relative path and a timestamp. The initial scan does not emit.",
+      "rationale": "Editing JSON while dev is running should refresh open canvases without a manual reload.",
+      "edgeCases": ["Non-JSON files such as SKILL.md also emit reload. The server does not debounce bursts of writes."],
+      "sourceFiles": ["src/cli/server.ts"]
+    },
+    {
+      "id": "BR-SRV-03",
+      "title": "SSE keepalive is ping, not reload",
+      "description": "Every 25 seconds the stream writes event ping. Clients are removed on abort. The canvas refreshes only on reload.",
+      "rationale": "Proxies drop idle SSE connections; ping keeps them open without refetching.",
+      "edgeCases": ["sendUpdate does not await writeSSE, so a dead socket can throw into the watcher callback."],
+      "sourceFiles": ["src/cli/server.ts", "src/ui/src/App.tsx"]
+    },
+    {
+      "id": "BR-SRV-04",
+      "title": "Ctrl+C exits the process",
+      "description": "SIGINT and SIGTERM clear clients, close the watcher and server, then process.exit(0).",
+      "rationale": "The comment in server.ts calls out immediate shutdown on Windows and MINGW64, where the process otherwise lingered.",
+      "edgeCases": ["watcher.close rejection is ignored. There is no drain of in-flight architecture requests."],
+      "sourceFiles": ["src/cli/server.ts"]
+    }
+  ],
+  "constraints": [
+    {
+      "id": "CONST-SRV-01",
+      "rule": "Do not parse module JSON inside server.ts",
+      "reason": "The route must return loadArchitecture so the banner and validate share one issue format.",
+      "enforcement": "architectural"
+    },
+    {
+      "id": "CONST-SRV-02",
+      "rule": "Do not point serveStatic at src/ui",
+      "reason": "dev serves the production build in dist/ui. Vite dev on port 5173 is a separate script and proxies /api to 4444.",
+      "enforcement": "convention"
+    }
+  ],
+  "events": [
+    {
+      "name": "reload",
+      "direction": "publishes",
+      "description": "SSE event sent to every connected canvas when chokidar reports any change under .vtracework.",
+      "payloadSummary": "{ event, filePath, ts }",
+      "sideEffects": ["Canvas calls fetch('/api/architecture') again"]
+    },
+    {
+      "name": "ping",
+      "direction": "publishes",
+      "description": "SSE keepalive every 25 seconds. The canvas does not handle this event.",
+      "payloadSummary": "ok",
+      "sideEffects": []
+    }
+  ],
+  "technicalDebts": [
+    {
+      "id": "TD-SRV-01",
+      "title": "Static files depend on the process working directory",
+      "severity": "high",
+      "category": "legacy",
+      "problem": "serveStatic root is path.relative(process.cwd(), dist/ui). The built UI path itself is absolute from __dirname, then made relative to cwd.",
+      "impact": "Starting the CLI from a directory other than the package root serves the wrong root and the canvas 404s even though the API still works.",
+      "containmentRule": "Do not change the static root to another relative path. Keep `vtracework dev` documented as running at the package root.",
+      "suggestedFix": "Pass an absolute root, or a root that is relative to __dirname only.",
+      "sourceFiles": ["src/cli/server.ts"]
+    },
+    {
+      "id": "TD-SRV-02",
+      "title": "SSE fan-out is not isolated per client",
+      "severity": "medium",
+      "category": "concurrency",
+      "problem": "clients.forEach calls sendUpdate synchronously and writeSSE is not awaited. One throwing client stops the rest of the forEach.",
+      "impact": "A disconnected browser can prevent other open explorers from receiving that reload.",
+      "containmentRule": "Do not add more work inside sendUpdate. Keep the payload a small JSON string.",
+      "suggestedFix": "Await or catch per client and delete clients whose write fails.",
+      "sourceFiles": ["src/cli/server.ts"]
+    }
+  ],
+  "dependencies": [
+    {
+      "targetModuleId": "schema-validator",
+      "targetSubmoduleId": "architecture-loader",
+      "consumedArtifacts": ["loadArchitecture()"],
+      "type": "direct-call",
+      "purpose": "The architecture route returns the loader result without a second parser.",
+      "couplingLevel": "loose",
+      "isHealthy": true
+    }
+  ]
+}

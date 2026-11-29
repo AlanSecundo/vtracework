@@ -1,0 +1,14 @@
+---
+description: Map or update React frontend architecture, user journeys, hook/context coupling, UI business rules, and technical debts in .vtracework/
+globs: [".vtracework/**/*.json"]
+alwaysApply: false
+---
+
+When asked to map, document, or update the project architecture for Vtracework:
+
+1. Follow the complete instructions and JSON schema defined in `.vtracework/SKILL.md`.
+2. Inspect the actual React codebase (components, routes, custom hooks, contexts, stores, and `TODO`/`FIXME` comments) before writing JSON files.
+3. Break major features into `submodules` representing user journey steps or sub-flows.
+4. Document `technicalDebts` with concrete `containmentRule` guidelines and mark clean reference modules with `healthStatus: "exemplary"`.
+5. Track shared hook/context/component coupling accurately via `dependencies` and `consumedArtifacts`.
+6. Always run `npx vtracework validate` after writing `.vtracework/modules/*.json` to guarantee schema compliance.
