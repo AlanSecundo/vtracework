@@ -16,7 +16,7 @@
   },
   "homepage": "https://github.com/AlanSecundo/vtracework#readme",
   "engines": {
-    "node": ">=18"
+    "node": ">=20"
   },
   "type": "module",
   "bin": {
@@ -36,7 +36,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@hono/node-server": "^1.13.7",
+    "@hono/node-server": "^2.1.11",
     "chokidar": "^4.0.1",
     "commander": "^12.1.0",
     "hono": "^4.6.14",
@@ -60,5 +60,8 @@
     "tsup": "^8.3.5",
     "typescript": "^5.7.2",
     "vite": "^8.4.0"
+  },
+  "overrides": {
+    "esbuild": "0.28.2"
   }
 }
