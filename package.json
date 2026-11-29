@@ -1,12 +1,20 @@
 {
   "name": "vtracework",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Visual architecture documentation, coupling & technical debt explorer",
   "license": "MIT",
   "author": {
     "name": "Alan Secundo",
     "url": "https://github.com/AlanSecundo"
   },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/AlanSecundo/vtracework.git"
+  },
+  "bugs": {
+    "url": "https://github.com/AlanSecundo/vtracework/issues"
+  },
+  "homepage": "https://github.com/AlanSecundo/vtracework#readme",
   "engines": {
     "node": ">=18"
   },
